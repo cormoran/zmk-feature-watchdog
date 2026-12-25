@@ -141,6 +141,29 @@ For more info on modules, you can read through through the [Zephyr modules page]
    - `src/split/watchdog_relay.c` — split relay bridge (peripheral responder + central proxy/notifications)
    - `web/src/App.tsx`, `web/src/IncidentsSection.tsx` — web UI
 
+### Troubleshooting a `lowprio_workq` freeze
+
+A freeze incident names the queue that missed its watchdog feed. Check the
+affected half's worker stack to find what blocked it. Each monitored queue
+[runs its own feed](src/watchdog_freeze.c). With the [defaults](Kconfig),
+the feed is due every 5 seconds and the channel expires after 10 seconds
+without a feed. Other queues can still be running.
+
+In a [DYA2 Renode run](https://github.com/cormoran/dya-studio/pull/378),
+the central's low-priority worker was waiting in
+`zmk_battery_update` → `bvd_sample_fetch` → `adc_context_wait_for_completion`.
+The emulated board lacked the nRF52840 SAADC, so battery sampling never
+completed. The feed stayed queued and the watchdog reset the central after
+10 seconds of guest time. USB enumeration then appeared to time out.
+
+- **In Renode**, check that the board model completes the sample, writes the
+  EasyDMA result and raises the SAADC interrupt (IRQ 7 on nRF52840). Keep
+  freeze detection enabled and verify the queue feeds again through the next
+  battery measurement. A synthetic sample only tests the completion path.
+- **On hardware**, confirm the same wait in the worker stack before
+  investigating the ADC driver and interrupt delivery. Other blocking work
+  can produce the same queue name.
+
 ### Split keyboard limitations
 
 - **The relay proxy (`CONFIG_ZMK_WATCHDOG_SPLIT_RELAY`) is hardware-verified
